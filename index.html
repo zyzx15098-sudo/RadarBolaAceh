@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Triolive - Pro Dual Cam</title>
+    <style>
+        body { background: #000; color: #fff; font-family: sans-serif; margin: 0; text-align: center; }
+        .screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; width: 100%; position: absolute; top: 0; transition: 0.5s; }
+        .hidden { display: none !important; }
+        
+        #app-logo { width: 140px; height: 140px; border-radius: 20px; cursor: pointer; border: 3px solid #39FF14; margin: 20px; object-fit: cover; background: #222; }
+        input, button { padding: 12px; border-radius: 8px; border: none; width: 280px; margin: 5px 0; }
+        input { background: #222; color: #fff; border: 1px solid #444; }
+        
+        #chat-container { width: 90%; max-width: 400px; height: 150px; background: rgba(34,34,34,0.8); border-radius: 10px; margin-top: 10px; overflow-y: auto; text-align: left; padding: 10px; font-size: 13px; border: 1px solid #444; }
+        .msg { margin-bottom: 5px; }
+        .msg b { color: #39FF14; }
+
+        .slot-card { background: #111; border: 1px solid #39FF14; border-radius: 10px; padding: 15px; margin: 10px 0; width: 300px; text-align: left; }
+        video { width: 95%; max-width: 500px; border-radius: 15px; border: 2px solid #39FF14; background: #000; }
+    </style>
+</head>
+<body>
+
+    <!-- LAYAR UTAMA -->
+    <div id="welcome-screen" class="screen">
+        <img src="" id="app-logo" alt="Logo Triolive">
+        <h1 id="app-name">TRIOLIVE</h1>
+        <input type="text" id="viewer-name" placeholder="Masukkan Nama Anda">
+        <input type="text" id="group-code" placeholder="Masukkan Kode Grup">
+        <button onclick="joinStream()" style="background:#39FF14; font-weight:bold;">MASUK MENONTON</button>
+    </div>
+
+    <!-- LAYAR STREAMING -->
+    <div id="stream-screen" class="screen hidden">
+        <h2 id="view-title" style="color:#39FF14; margin:0;"></h2>
+        <img id="view-cover" style="width:80%; max-width:400px; border-radius:10px; display:none; margin:10px 0;">
+        <video id="remote-video" autoplay playsinline class="hidden"></video>
+        
+        <div id="chat-container"></div>
+        <div style="display:flex; width:90%; max-width:400px; gap:5px;">
+            <input type="text" id="chat-input" placeholder="Tulis komentar..." style="flex:1; width:auto;">
+            <button onclick="sendComment()" style="width:70px; background:#39FF14;">Kirim</button>
+        </div>
+
+        <button onclick="location.reload()" style="background:#444; color:#fff; margin-top:10px;">KELUAR</button>
+    </div>
+
+    <!-- PANEL ADMIN -->
+    <div id="admin-panel" class="screen hidden" style="overflow-y:auto; padding:20px 0;">
+        <h2 style="color:#39FF14">KONTROL ADMIN</h2>
+        <video id="local-video" autoplay playsinline muted style="width: 280px; height: 200px; margin-bottom: 10px; object-fit: cover;"></video>
+        <button onclick="toggleCamera()" style="background:#ffaa00; color:#000; margin-bottom:15px;">🔄 GANTI KAMERA (DPN/BLK)</button>
+
+        <div style="background:#222; padding:15px; border-radius:10px; margin-bottom:20px; width:300px;">
+            <p style="margin:0 0 10px 0; font-size:13px;">Ubah Logo Layar Awal:</p>
+            <input type="file" id="new-app-logo" accept="image/*" style="font-size:10px;">
+            <button onclick="updateAppLogo()" style="background:#39FF14; color:#000; height:35px; padding:0;">SIMPAN LOGO</button>
+        </div>
+
+        <div id="slot-inputs" style="background:#222; padding:15px; border-radius:10px;">
+            <input type="text" id="new-name" placeholder="Nama Acara">
+            <input type="text" id="new-code" placeholder="Kode Grup">
+            <input type="text" id="new-sched" placeholder="Jadwal">
+            <input type="file" id="new-cover" accept="image/*" style="font-size:10px;">
+            <button onclick="addNewSlot()" style="background:#aaa">TAMBAH JADWAL (MAKS 5)</button>
+        </div>
+
+        <div id="active-slots"></div>
+        <button onclick="location.reload()" style="background:#444; color:#fff; width:300px; margin-top:20px;">TUTUP PANEL</button>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyBoQUN7krZqhR-rSFfzCUyL6CV8q-tnf1I",
+            authDomain: "triolive-5565f.firebaseapp.com",
+            databaseURL: "https://triolive-5565f-default-rtdb.asia-southeast1.firebasedatabase.app/",
+            projectId: "triolive-5565f",
+            storageBucket: "triolive-5565f.firebasestorage.app",
+            messagingSenderId: "138951936479",
+            appId: "1:138951936479:web:e793d499ffa178cbd99c6a"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        let currentGroup = "";
+        let useFrontCamera = true;
+        let currentStream = null;
+        let activeAdminCode = "";
+
+        // MONITOR LOGO: Langsung terupdate saat aplikasi dibuka
+        db.ref('settings/logo').on('value', s => { 
+            const val = s.val();
+            if(val) document.getElementById('app-logo').src = val; 
+        });
+
+        let c = 0;
+        document.getElementById('app-logo').onclick = () => {
+            if (++c === 5) {
+                if (prompt("Sandi Admin:") === "9263") {
+                    document.getElementById('admin-panel').classList.remove('hidden');
+                    document.getElementById('welcome-screen').classList.add('hidden');
+                    loadAdminSlots();
+                }
+                c = 0;
+            }
+        };
+
+        function updateAppLogo() {
+            const file = document.getElementById('new-app-logo').files[0];
+            if (!file) return alert("Pilih gambar!");
+            const r = new FileReader();
+            r.onloadend = () => { 
+                db.ref('settings/logo').set(r.result)
+                .then(() => alert("Logo Berhasil Disimpan!"));
+            };
+            r.readAsDataURL(file);
+        }
+
+        async function toggleCamera() {
+            if (!activeAdminCode) return alert("Pilih slot jadwal dulu!");
+            useFrontCamera = !useFrontCamera;
+            startLive(activeAdminCode);
+        }
+
+        function addNewSlot() {
+            db.ref('streams').once('value', snap => {
+                if (snap.numChildren() >= 5) return alert("Slot Penuh!");
+                const code = document.getElementById('new-code').value;
+                const file = document.getElementById('new-cover').files[0];
+                const name = document.getElementById('new-name').value;
+                const sched = document.getElementById('new-sched').value;
+                
+                if (file) {
+                    const r = new FileReader();
+                    r.onloadend = () => db.ref('streams/' + code).set({ liveName: name, schedule: sched, coverImg: r.result, active: false });
+                    r.readAsDataURL(file);
+                } else { 
+                    db.ref('streams/' + code).set({ liveName: name, schedule: sched, coverImg: "", active: false });
+                }
+            });
+        }
+
+        function loadAdminSlots() {
+            db.ref('streams').on('value', snap => {
+                const container = document.getElementById('active-slots');
+                container.innerHTML = "";
+                snap.forEach(child => {
+                    const d = child.val();
+                    const div = document.createElement('div');
+                    div.className = 'slot-card';
+                    div.innerHTML = `<h4>${d.liveName}</h4><button style="background:#39FF14;width:100%" onclick="startLive('${child.key}')">MULAI LIVE</button><button style="background:#ff4444;width:100%;margin-top:5px;color:#fff" onclick="db.ref('streams/${child.key}').remove()">HAPUS</button>`;
+                    container.appendChild(div);
+                });
+            });
+        }
+
+        async function startLive(code) {
+            try {
+                activeAdminCode = code;
+                if (currentStream) currentStream.getTracks().forEach(t => t.stop());
+                const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: useFrontCamera ? "user" : "environment" }, audio: true });
+                currentStream = s;
+                document.getElementById('local-video').srcObject = s;
+                const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+                s.getTracks().forEach(t => pc.addTrack(t, s));
+                const o = await pc.createOffer();
+                await pc.setLocalDescription(o);
+                db.ref('streams/' + code).update({ offer: { type: o.type, sdp: o.sdp }, active: true });
+                db.ref('streams/' + code + '/answer').on('value', snap => { if(snap.val()) pc.setRemoteDescription(new RTCSessionDescription(snap.val())); });
+            } catch (err) { alert("Error: " + err.message); }
+        }
+
+        async function joinStream() {
+            const name = document.getElementById('viewer-name').value;
+            const code = document.getElementById('group-code').value;
+            if (!name || !code) return alert("Isi Nama & Kode!");
+            currentGroup = code;
+            const s = await db.ref('streams/' + code).once('value');
+            const d = s.val();
+            if (!d) return alert("Grup tidak ada!");
+            document.getElementById('view-title').innerText = d.liveName;
+            if (d.coverImg) { const ci = document.getElementById('view-cover'); ci.src = d.coverImg; ci.style.display = "block"; }
+            db.ref('comments/' + code).on('child_added', snap => {
+                const m = snap.val();
+                const chat = document.getElementById('chat-container');
+                chat.innerHTML += `<div class="msg"><b>${m.user}:</b> ${m.text}</div>`;
+                chat.scrollTop = chat.scrollHeight;
+            });
+            if (d.active) {
+                const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+                pc.ontrack = e => { const v = document.getElementById('remote-video'); v.srcObject = e.streams[0]; v.classList.remove('hidden'); document.getElementById('view-cover').style.display = "none"; };
+                await pc.setRemoteDescription(new RTCSessionDescription(d.offer));
+                const ans = await pc.createAnswer();
+                await pc.setLocalDescription(ans);
+                db.ref('streams/' + code).update({ answer: { type: ans.type, sdp: ans.sdp } });
+            }
+            document.getElementById('welcome-screen').classList.add('hidden');
+            document.getElementById('stream-screen').classList.remove('hidden');
+        }
+
+        function sendComment() {
+            const i = document.getElementById('chat-input');
+            const n = document.getElementById('viewer-name').value;
+            if (i.value) db.ref('comments/' + currentGroup).push({ user: n, text: i.value });
+            i.value = "";
+        }
+    </script>
+</body>
+</html>
